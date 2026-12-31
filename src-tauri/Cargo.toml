@@ -12,6 +12,9 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 [build-dependencies]
 tauri-build.workspace = true
 
+[target.'cfg(windows)'.build-dependencies]
+winfsp = { workspace = true, features = ["build"] }
+
 [dependencies]
 telteldrive-core.workspace = true
 telteldrive-tg.workspace = true

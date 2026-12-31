@@ -305,11 +305,27 @@ impl FileSystemContext for TelTelWinFspFs {
     }
 }
 
+fn is_winfsp_installed() -> bool {
+    let candidates = [
+        r"C:\Program Files (x86)\WinFsp\bin\winfsp-x64.dll",
+        r"C:\Program Files\WinFsp\bin\winfsp-x64.dll",
+        r"C:\Program Files (x86)\WinFsp\bin\winfsp-x86.dll",
+        r"C:\Program Files\WinFsp\bin\winfsp-a64.dll",
+    ];
+    candidates.iter().any(|p| std::path::Path::new(p).exists())
+}
+
 pub fn mount_winfsp<B: StorageBackend>(
     engine: Arc<DriveEngine<B>>,
     runtime: Handle,
     cfg: &MountConfig,
 ) -> Result<WinFspMountHandle, MountError> {
+    if !is_winfsp_installed() {
+        return Err(MountError::MountFailed(
+            "WinFsp 2.x is not installed on this PC. Install WinFsp from https://winfsp.dev/ to mount a drive letter, or use the built-in encrypted Files tab."
+                .into(),
+        ));
+    }
     let mountpoint = cfg.mountpoint.clone();
     let label = cfg.volume_label.clone();
     let read_only = cfg.read_only;
