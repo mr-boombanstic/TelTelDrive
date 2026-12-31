@@ -3,12 +3,25 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: "Release tag to attach assets to (e.g. v0.1.0)"
+        required: true
+        type: string
+      target:
+        description: "Which platform to build (all, linux, android, windows)"
+        required: true
+        default: "windows"
+        type: choice
+        options: ["all", "linux", "android", "windows"]
 
 permissions:
   contents: write
 
 jobs:
   build-linux:
+    if: github.event_name == 'push' || inputs.target == 'all' || inputs.target == 'linux'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -26,16 +39,19 @@ jobs:
         run: cargo tauri build --bundles deb,appimage
       - name: Stage Linux release assets
         run: |
+          TAG="${{ inputs.tag_name || github.ref_name }}"
           mkdir -p release-assets
-          cp target/release/telteldrive release-assets/telteldrive-${GITHUB_REF_NAME}-linux-x86_64
+          cp target/release/telteldrive "release-assets/telteldrive-${TAG}-linux-x86_64"
           cp target/release/bundle/deb/*.deb release-assets/
           cp target/release/bundle/appimage/*.AppImage release-assets/ || true
           ls -lh release-assets/
       - uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ inputs.tag_name || github.ref_name }}
           files: release-assets/*
 
   build-android:
+    if: github.event_name == 'push' || inputs.target == 'all' || inputs.target == 'android'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -104,7 +120,7 @@ jobs:
             "$APKSIGNER" verify "$out"
             rm -f "${out}.aligned" "${out}.idsig"
           }
-          TAG="${GITHUB_REF_NAME}"
+          TAG="${{ inputs.tag_name || github.ref_name }}"
           sign_one "src-tauri/gen/android/app/build/outputs/apk/arm64/release/app-arm64-release-unsigned.apk" "release-assets/TelTelDrive-${TAG}-android-arm64-v8a.apk"
           sign_one "src-tauri/gen/android/app/build/outputs/apk/arm/release/app-arm-release-unsigned.apk" "release-assets/TelTelDrive-${TAG}-android-armeabi-v7a.apk"
           sign_one "src-tauri/gen/android/app/build/outputs/apk/x86_64/release/app-x86_64-release-unsigned.apk" "release-assets/TelTelDrive-${TAG}-android-x86_64.apk"
@@ -113,9 +129,11 @@ jobs:
           ls -lh release-assets/
       - uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ inputs.tag_name || github.ref_name }}
           files: release-assets/*.apk
 
   build-windows:
+    if: github.event_name == 'push' || inputs.target == 'all' || inputs.target == 'windows'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -128,11 +146,13 @@ jobs:
       - name: Stage Windows release assets
         shell: pwsh
         run: |
+          $tag = "${{ inputs.tag_name || github.ref_name }}"
           New-Item -ItemType Directory -Force -Path release-assets | Out-Null
-          Copy-Item target/release/telteldrive.exe "release-assets/telteldrive-$env:GITHUB_REF_NAME-windows-x86_64.exe"
+          Copy-Item target/release/telteldrive.exe "release-assets/telteldrive-$tag-windows-x86_64.exe"
           Get-ChildItem target/release/bundle/msi/*.msi -ErrorAction SilentlyContinue | Copy-Item -Destination release-assets/
           Get-ChildItem target/release/bundle/nsis/*.exe -ErrorAction SilentlyContinue | Copy-Item -Destination release-assets/
           Get-ChildItem release-assets/
       - uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ inputs.tag_name || github.ref_name }}
           files: release-assets/*
