@@ -41,6 +41,13 @@ enum Command {
     Init,
     /// Reset vault password using your offline Recovery Kit.
     Recover,
+    /// Restore a vault on a fresh device/reinstall using your offline Recovery Kit.
+    RestoreFromKit,
+    /// Export or import a portable encrypted .ttdbak vault backup bundle.
+    Backup {
+        #[command(subcommand)]
+        action: BackupCmd,
+    },
     /// Store your own Telegram api_id and api_hash from my.telegram.org (encrypted in vault.json).
     ConfigureApi,
     /// Sign in to Telegram using your phone number + SMS/app code (+ 2FA if enabled).
@@ -86,6 +93,14 @@ enum Command {
         #[arg(long)]
         read_only: bool,
     },
+}
+
+#[derive(Subcommand)]
+enum BackupCmd {
+    /// Export an encrypted .ttdbak bundle (vault.json + encrypted index.ttd).
+    Export { output: PathBuf },
+    /// Import an encrypted .ttdbak bundle onto this device.
+    Import { input: PathBuf },
 }
 
 #[derive(Subcommand)]
@@ -183,17 +198,23 @@ async fn open_live_engine(
         store.save_config(&cfg)?;
     }
 
-    let index = if store.index_path().exists() {
+    let had_local = store.index_path().exists();
+    let index = if had_local {
         VirtualIndex::load_encrypted_local(&store.index_path(), &master, &cfg.header.vault_id)?
     } else {
         VirtualIndex::new(cfg.header.vault_id.clone(), cfg.device_id.clone())
     };
+    let is_empty =
+        !had_local || (index.generation == 0 && index.entries.len() <= 1 && index.trash.is_empty());
     let engine = Arc::new(DriveEngine::new(
         Arc::clone(&backend),
         master.clone(),
         index,
         cfg.read_only,
     ));
+    if is_empty && matches!(engine.pull_remote_index().await, Ok(true)) {
+        let _ = engine.save_local_index(&store.index_path()).await;
+    }
     Ok((backend, engine, cfg, secrets, master))
 }
 
@@ -249,6 +270,51 @@ async fn main() -> Result<()> {
             store.change_password(&mut cfg, &master, &pw1, VaultKdfParams::default())?;
             println!("Vault password rotated cleanly. All existing Telegram data remains intact.");
         }
+        Command::RestoreFromKit => {
+            print_risk_banner();
+            let ack = prompt_line("Type exactly 'I UNDERSTAND' to continue: ")?;
+            if ack != "I UNDERSTAND" {
+                bail!("Aborted: risk notice was not acknowledged.");
+            }
+            let kit_raw = prompt_secret("Enter your TTD1-... Recovery Kit: ")?;
+            let master = parse_recovery_kit(&kit_raw)?;
+            let pw1 = prompt_secret("Create new vault password (min 10 chars): ")?;
+            let pw2 = prompt_secret("Confirm new vault password: ")?;
+            if pw1.as_str() != pw2.as_str() {
+                bail!("Passwords do not match.");
+            }
+            let cfg = store.restore_with_master(&master, &pw1, true, VaultKdfParams::default())?;
+            let idx = VirtualIndex::new(cfg.header.vault_id.clone(), cfg.device_id.clone());
+            idx.save_encrypted_local(&store.index_path(), &master)?;
+            println!("\nVault restored at {}", store.data_dir().display());
+            println!("Vault ID: {}", cfg.header.vault_id);
+            println!("Fingerprint: {}", cfg.header.key_fingerprint);
+            println!(
+                "Next: run `telteldrive configure-api`, `login-qr` (or `login-phone`), and `sync` to pull your encrypted file index from Telegram."
+            );
+        }
+        Command::Backup { action } => match action {
+            BackupCmd::Export { output } => {
+                let pw = prompt_secret("Vault password: ")?;
+                let _ = store.unlock(&pw)?;
+                let bundle = store.export_backup()?;
+                std::fs::write(&output, &bundle)?;
+                println!(
+                    "Encrypted backup exported to {} ({} bytes). Keep it safe alongside your Recovery Kit.",
+                    output.display(),
+                    bundle.len()
+                );
+            }
+            BackupCmd::Import { input } => {
+                let bundle = std::fs::read(&input)?;
+                let cfg = store.import_backup(&bundle)?;
+                println!(
+                    "Encrypted backup imported into {} (vault_id={}). Unlock with your original vault password.",
+                    store.data_dir().display(),
+                    cfg.header.vault_id
+                );
+            }
+        },
         Command::ConfigureApi => {
             let pw = prompt_secret("Vault password: ")?;
             let (master, mut cfg, mut secrets) = store.unlock(&pw)?;

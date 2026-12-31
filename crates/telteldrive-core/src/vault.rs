@@ -281,6 +281,95 @@ impl VaultStore {
         cfg.header = VaultHeader::wrap_existing(master, &cfg.header.vault_id, new_password, kdf)?;
         self.save_config(cfg)
     }
+
+    /// Initializes a local vault on a new device directly from an existing `MasterKey`
+    /// (parsed from a `TTD1-...` Recovery Kit) and a new local vault password.
+    pub fn restore_with_master(
+        &self,
+        master: &MasterKey,
+        password: &str,
+        acknowledged_risks: bool,
+        kdf: VaultKdfParams,
+    ) -> Result<VaultConfig, VaultError> {
+        if !acknowledged_risks {
+            return Err(VaultError::RisksNotAcknowledged);
+        }
+        if self.exists() {
+            return Err(VaultError::AlreadyExists(
+                self.config_path().display().to_string(),
+            ));
+        }
+        let vault_id = master.derived_vault_id();
+        let header = VaultHeader::wrap_existing(master, &vault_id, password, kdf)?;
+        let cfg = VaultConfig {
+            header,
+            device_id: Uuid::new_v4().to_string(),
+            storage_channel_id: None,
+            storage_channel_access_hash: None,
+            index_pinned_msg_id: None,
+            safety_profile: SafetyProfile::Safe,
+            read_only: false,
+            trash_retention_days: DEFAULT_TRASH_RETENTION_DAYS,
+            cache_max_bytes: DEFAULT_CACHE_MAX_BYTES,
+            acknowledged_risks_version: CURRENT_RISKS_VERSION,
+            remember_in_os_keyring: false,
+            secrets_blob_b64: None,
+        };
+        self.save_config(&cfg)?;
+        Ok(cfg)
+    }
+
+    /// Exports an encrypted backup bundle (`.ttdbak`) containing the encrypted `vault.json`
+    /// and encrypted `index.ttd`. Safe to store on USB or cloud drives — zero plaintext secrets.
+    pub fn export_backup(&self) -> Result<Vec<u8>, VaultError> {
+        let cfg = self.load_config()?;
+        let index_wire = match fs::read(self.index_path()) {
+            Ok(b) => Some(B64.encode(b)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(VaultError::Io(e)),
+        };
+        let bundle = VaultBackup {
+            version: 1,
+            created_at: chrono::Utc::now().timestamp(),
+            config: cfg,
+            encrypted_index_b64: index_wire,
+        };
+        Ok(serde_json::to_vec_pretty(&bundle)?)
+    }
+
+    /// Imports an encrypted `.ttdbak` backup bundle into a fresh (or empty) vault directory.
+    pub fn import_backup(&self, bytes: &[u8]) -> Result<VaultConfig, VaultError> {
+        if self.exists() {
+            return Err(VaultError::AlreadyExists(
+                self.config_path().display().to_string(),
+            ));
+        }
+        let bundle: VaultBackup = serde_json::from_slice(bytes)?;
+        if bundle.version != 1 {
+            return Err(VaultError::Crypto(CryptoError::InvalidFormat(format!(
+                "unsupported backup version {}",
+                bundle.version
+            ))));
+        }
+        bundle.config.header.kdf.validate()?;
+        self.save_config(&bundle.config)?;
+        if let Some(ref idx_b64) = bundle.encrypted_index_b64 {
+            let idx_wire = B64
+                .decode(idx_b64)
+                .map_err(|e| CryptoError::InvalidFormat(e.to_string()))?;
+            write_atomic_secure(&self.index_path(), &idx_wire)?;
+        }
+        Ok(bundle.config)
+    }
+}
+
+/// Portable encrypted backup bundle (`.ttdbak`): zero plaintext secrets or filenames.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VaultBackup {
+    pub version: u32,
+    pub created_at: i64,
+    pub config: VaultConfig,
+    pub encrypted_index_b64: Option<String>,
 }
 
 #[cfg(test)]
@@ -329,5 +418,52 @@ mod tests {
         assert!(validate_api_credentials("12345", "0123456789abcdef0123456789ABCDEF").is_ok());
         assert!(validate_api_credentials("0", "0123456789abcdef0123456789abcdef").is_err());
         assert!(validate_api_credentials("123", "too-short").is_err());
+    }
+
+    #[test]
+    fn restore_with_master_and_backup_roundtrip() {
+        let dir1 = std::env::temp_dir().join(format!("telteldrive-bak1-{}", Uuid::new_v4()));
+        let dir2 = std::env::temp_dir().join(format!("telteldrive-bak2-{}", Uuid::new_v4()));
+        let dir3 = std::env::temp_dir().join(format!("telteldrive-bak3-{}", Uuid::new_v4()));
+
+        let s1 = VaultStore::new(&dir1);
+        let (master, cfg1) = s1
+            .create_with_kdf("MyStrongPass#99", true, VaultKdfParams::for_tests())
+            .unwrap();
+        let mut idx =
+            crate::index::VirtualIndex::new(cfg1.header.vault_id.clone(), cfg1.device_id.clone());
+        idx.mkdir("/photos", true).unwrap();
+        idx.save_encrypted_local(&s1.index_path(), &master).unwrap();
+
+        // 1. Export & import encrypted backup into fresh directory.
+        let bundle = s1.export_backup().unwrap();
+        let s2 = VaultStore::new(&dir2);
+        let cfg2 = s2.import_backup(&bundle).unwrap();
+        assert_eq!(cfg2.header.vault_id, cfg1.header.vault_id);
+        let (_, _, _) = s2.unlock("MyStrongPass#99").unwrap();
+        let idx2 = crate::index::VirtualIndex::load_encrypted_local(
+            &s2.index_path(),
+            &master,
+            &cfg2.header.vault_id,
+        )
+        .unwrap();
+        assert!(idx2.get("/photos").unwrap().is_some());
+
+        // 2. Restore with MasterKey alone derives identical deterministic vault_id.
+        let s3 = VaultStore::new(&dir3);
+        let cfg3 = s3
+            .restore_with_master(
+                &master,
+                "BrandNewPass#2026",
+                true,
+                VaultKdfParams::for_tests(),
+            )
+            .unwrap();
+        assert_eq!(cfg3.header.vault_id, cfg1.header.vault_id);
+        assert_eq!(cfg3.header.key_fingerprint, cfg1.header.key_fingerprint);
+
+        let _ = fs::remove_dir_all(&dir1);
+        let _ = fs::remove_dir_all(&dir2);
+        let _ = fs::remove_dir_all(&dir3);
     }
 }

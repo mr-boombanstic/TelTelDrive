@@ -74,6 +74,7 @@ For anything you cannot afford to lose:
 | Lost phone or stolen laptop | Physical compromise | From another device: `Telegram → Settings → Devices → Terminate` the lost device's session immediately. |
 | Sync reports `.conflict-<device>-<ts>` files | Two devices edited the same file offline | Open both files locally, merge changes manually, keep the winner, and move the extra copy to Trash. |
 | Forgot Vault Password | Memory lapse | Use `Recover with Recovery Kit` (`telteldrive recover`) with your offline `TTD1-...` code. |
+| Uninstalled app or switched devices | Fresh install / lost local `vault.json` | Use **Restore Vault with Recovery Kit** (`telteldrive restore-from-kit`) and reconnect Telegram (auto-pulls your encrypted index), or import your `.ttdbak` encrypted backup. |
 
 ---
 

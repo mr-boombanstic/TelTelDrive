@@ -468,6 +468,27 @@ impl<B: StorageBackend> DriveEngine<B> {
         self.backend.delete_objects(&msg_ids).await
     }
 
+    /// Pulls and decrypts the pinned encrypted index from Telegram (without uploading a new snapshot).
+    /// Returns `Ok(true)` if a remote snapshot was found and merged/restored.
+    pub async fn pull_remote_index(&self) -> Result<bool, StorageError> {
+        let local = self.index.read().await.clone();
+        let base = self.last_base_index.read().await.clone();
+        let Some((msg_id, wire)) = self.backend.load_index_snapshot().await? else {
+            return Ok(false);
+        };
+        let remote = VirtualIndex::decrypt(&self.master, &local.vault_id, &wire)?;
+        let (merged, _conflicts) =
+            if local.generation == 0 && local.entries.len() <= 1 && local.trash.is_empty() {
+                (remote.clone(), Vec::new())
+            } else {
+                merge_indexes(base.as_ref(), &local, &remote)
+            };
+        *self.index.write().await = merged;
+        *self.last_base_index.write().await = Some(remote);
+        *self.last_synced_snapshot_id.write().await = Some(msg_id);
+        Ok(true)
+    }
+
     /// Performs a conflict-preserving 3-way merge with the pinned encrypted index in Telegram,
     /// then uploads and pins the merged encrypted snapshot.
     pub async fn sync_index(&self) -> Result<SyncReport, StorageError> {
@@ -620,5 +641,39 @@ mod tests {
         let rep_b = eng_b.sync_index().await.unwrap();
         assert!(rep_b.remote_found);
         assert_eq!(rep_b.conflicts.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn fresh_device_recovers_all_files_from_remote_snapshot() {
+        let backend = Arc::new(MockStorage::new());
+        let master = MasterKey::generate().unwrap();
+        let vault_id = master.derived_vault_id();
+
+        let eng_old = DriveEngine::new(
+            Arc::clone(&backend),
+            master.clone(),
+            VirtualIndex::new(vault_id.clone(), "old-phone".into()),
+            false,
+        );
+        eng_old
+            .upload_bytes("/docs/hello.txt", b"top secret")
+            .await
+            .unwrap();
+        eng_old.sync_index().await.unwrap();
+
+        // Simulate complete uninstall / new phone with ONLY MasterKey (derived vault_id) + backend.
+        let eng_new = DriveEngine::new(
+            Arc::clone(&backend),
+            master,
+            VirtualIndex::new(vault_id, "new-phone".into()),
+            false,
+        );
+        let found = eng_new.pull_remote_index().await.unwrap();
+        assert!(found);
+        let restored = eng_new
+            .download_file_verified("/docs/hello.txt")
+            .await
+            .unwrap();
+        assert_eq!(restored, b"top secret");
     }
 }

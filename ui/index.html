@@ -67,6 +67,38 @@
         </label>
         <button class="btn btn-primary" type="submit">Create Encrypted Vault</button>
       </form>
+
+      <details class="details-box">
+        <summary>Reinstalled or new device? Restore from Recovery Kit + Telegram</summary>
+        <form id="form-restore-kit" class="form-stack">
+          <p class="muted">
+            Enter your offline <code>TTD1-...</code> Recovery Kit and choose a new local password.
+            After signing in to Telegram, your encrypted index &amp; files will restore automatically.
+          </p>
+          <label>
+            <span>Recovery Kit (TTD1-...)</span>
+            <input id="restore-kit-input" type="text" placeholder="TTD1-XXXX-XXXX-..." required />
+          </label>
+          <label>
+            <span>New Local Vault Password (min 10 chars)</span>
+            <input id="restore-kit-pw" type="password" autocomplete="new-password" minlength="10" required />
+          </label>
+          <button class="btn btn-secondary" type="submit">Restore Vault with Recovery Kit</button>
+        </form>
+      </details>
+
+      <details class="details-box">
+        <summary>Have a .ttdbak file? Import Encrypted Vault Backup</summary>
+        <div class="form-stack">
+          <p class="muted">
+            Restores your encrypted <code>vault.json</code> (including API keys &amp; session) and <code>index.ttd</code>.
+          </p>
+          <label class="btn btn-secondary file-btn">
+            Choose .ttdbak Backup File
+            <input id="input-import-backup" type="file" accept=".ttdbak,.json" hidden />
+          </label>
+        </div>
+      </details>
     </section>
 
     <!-- View 1b: One-Time Recovery Kit Display -->
@@ -263,6 +295,20 @@
             <button id="btn-unmount" class="btn btn-danger hidden" type="button">Unmount</button>
           </div>
           <p id="mounted-status" class="muted"></p>
+        </div>
+
+        <hr class="divider" />
+
+        <div class="subcard">
+          <h3>Vault Backup &amp; Cloud Recovery</h3>
+          <p class="muted">
+            Uploads and folder changes auto-sync to your Telegram channel. You can also export a
+            portable <code>.ttdbak</code> backup (already encrypted with your Vault Password) to
+            restore instantly on any device.
+          </p>
+          <button id="btn-export-backup" class="btn btn-secondary" type="button">
+            Export Encrypted Backup (.ttdbak)
+          </button>
         </div>
       </div>
     </section>

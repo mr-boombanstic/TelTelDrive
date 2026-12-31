@@ -168,7 +168,17 @@ telteldrive trash purge <TRASH_ID> --apply
 
 # 8. Read-only integrity & orphan audit
 telteldrive fsck
+
+# 9. Restore on a fresh device/reinstall or export/import encrypted .ttdbak backups
+telteldrive restore-from-kit
+telteldrive backup export ./my-vault.ttdbak
+telteldrive backup import ./my-vault.ttdbak
 ```
+
+### 4. Cloud Vault Recovery & Encrypted Backup (`.ttdbak`)
+- **Automatic Cloud Index Sync:** Every upload, folder creation, rename, and Trash change automatically syncs the encrypted `vault-state.ttd` index snapshot to your private Telegram channel when connected.
+- **Reinstall / New Device Recovery (`TTD1-...`):** Vaults derive a deterministic `vault_id` from your Master Key (`SHA-256`). If you uninstall the app or switch devices, click **Restore Vault with Recovery Kit** (or run `telteldrive restore-from-kit`), enter your `TTD1-...` Recovery Kit and set a new local password, then connect Telegram — TelTelDrive automatically locates your private channel and pulls your encrypted file index.
+- **Offline `.ttdbak` Backup Bundles:** Export a portable encrypted `.ttdbak` bundle (`vault.json` + encrypted `index.ttd`) via **Safety & Mount → Export Encrypted Backup** (`telteldrive backup export`) and import it anytime on the Unlock screen (`telteldrive backup import`). `.ttdbak` bundles remain encrypted with your Vault Password.
 
 ---
 

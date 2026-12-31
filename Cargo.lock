@@ -3964,6 +3964,7 @@ dependencies = [
  "telteldrive-tg",
  "tokio",
  "tracing",
+ "winfsp",
  "zeroize",
 ]
 
@@ -3982,6 +3983,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "winfsp",
  "zeroize",
 ]
 

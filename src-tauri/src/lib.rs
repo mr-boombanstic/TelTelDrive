@@ -219,6 +219,14 @@ async fn ensure_engine_if_ready(
         st.local_index.clone(),
         st.config.read_only,
     ));
+    if st.local_index.generation == 0
+        && st.local_index.entries.len() <= 1
+        && st.local_index.trash.is_empty()
+        && let Ok(true) = engine.pull_remote_index().await
+    {
+        let _ = engine.save_local_index(&store.index_path()).await;
+        st.local_index = engine.index_snapshot().await;
+    }
     st.tg = Some(backend);
     st.engine = Some(engine);
     Ok(true)
@@ -674,6 +682,7 @@ async fn mkdir(app: AppHandle, state: State<'_, AppState>, path: String) -> Resu
     }
     if let Some(ref eng) = u.engine {
         eng.mkdir(&path, true).await.map_err(|e| e.to_string())?;
+        let _ = eng.sync_index().await;
         eng.save_local_index(&store.index_path())
             .await
             .map_err(|e| e.to_string())?;
@@ -706,6 +715,7 @@ async fn rename_entry(
         eng.rename(&src, &dst, false)
             .await
             .map_err(|e| e.to_string())?;
+        let _ = eng.sync_index().await;
         eng.save_local_index(&store.index_path())
             .await
             .map_err(|e| e.to_string())?;
@@ -735,6 +745,7 @@ async fn soft_delete(
     }
     let trash_id = if let Some(ref eng) = u.engine {
         let item = eng.soft_delete(&path).await.map_err(|e| e.to_string())?;
+        let _ = eng.sync_index().await;
         eng.save_local_index(&store.index_path())
             .await
             .map_err(|e| e.to_string())?;
@@ -792,6 +803,7 @@ async fn upload_file_base64(
         .upload_bytes(&virtual_path, &bytes)
         .await
         .map_err(|e| e.to_string())?;
+    let _ = eng.sync_index().await;
     eng.save_local_index(&store.index_path())
         .await
         .map_err(|e| e.to_string())?;
@@ -870,6 +882,7 @@ async fn restore_trash(
             .restore_from_trash(&trash_id)
             .await
             .map_err(|e| e.to_string())?;
+        let _ = eng.sync_index().await;
         eng.save_local_index(&store.index_path())
             .await
             .map_err(|e| e.to_string())?;
@@ -910,6 +923,7 @@ async fn purge_trash(
         .purge_trash_item(&trash_id)
         .await
         .map_err(|e| e.to_string())?;
+    let _ = eng.sync_index().await;
     eng.save_local_index(&store.index_path())
         .await
         .map_err(|e| e.to_string())?;
@@ -1011,6 +1025,82 @@ async fn unmount_virtual_drive(app: AppHandle, state: State<'_, AppState>) -> Re
     Ok(())
 }
 
+#[tauri::command]
+async fn restore_vault_from_kit(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    recovery_kit: String,
+    new_password: String,
+    acknowledged_risks: bool,
+) -> Result<String, String> {
+    let kit = Zeroizing::new(recovery_kit);
+    let pw = Zeroizing::new(new_password);
+    let master = parse_recovery_kit(&kit).map_err(|e| e.to_string())?;
+    let store = state.resolve_store(&app).await?;
+    let cfg = store
+        .restore_with_master(&master, &pw, acknowledged_risks, VaultKdfParams::default())
+        .map_err(|e| e.to_string())?;
+    let idx = VirtualIndex::new(cfg.header.vault_id.clone(), cfg.device_id.clone());
+    idx.save_encrypted_local(&store.index_path(), &master)
+        .map_err(|e| e.to_string())?;
+    let fp = cfg.header.key_fingerprint.clone();
+
+    *state.unlocked.lock().await = Some(UnlockedState {
+        master,
+        config: cfg,
+        tg: None,
+        engine: None,
+        mount: None,
+        local_index: idx,
+    });
+    Ok(fp)
+}
+
+#[derive(Debug, Serialize)]
+pub struct ExportBackupDto {
+    pub filename: String,
+    pub content_base64: String,
+}
+
+#[tauri::command]
+async fn export_vault_backup(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<ExportBackupDto, String> {
+    let store = state.resolve_store(&app).await?;
+    let guard = state.unlocked.lock().await;
+    let u = guard.as_ref().ok_or("Vault is locked")?;
+    if let Some(ref eng) = u.engine {
+        let _ = eng.save_local_index(&store.index_path()).await;
+    } else {
+        let _ = u
+            .local_index
+            .save_encrypted_local(&store.index_path(), &u.master);
+    }
+    let fp = u.config.header.key_fingerprint.clone();
+    drop(guard);
+
+    let bytes = store.export_backup().map_err(|e| e.to_string())?;
+    Ok(ExportBackupDto {
+        filename: format!("telteldrive-backup-{fp}.ttdbak"),
+        content_base64: B64.encode(&bytes),
+    })
+}
+
+#[tauri::command]
+async fn import_vault_backup(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    content_base64: String,
+) -> Result<String, String> {
+    let bytes = B64
+        .decode(content_base64)
+        .map_err(|e| format!("Invalid backup file: {e}"))?;
+    let store = state.resolve_store(&app).await?;
+    let cfg = store.import_backup(&bytes).map_err(|e| e.to_string())?;
+    Ok(cfg.header.key_fingerprint)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -1021,6 +1111,9 @@ pub fn run() {
             unlock_vault,
             lock_vault,
             recover_vault,
+            restore_vault_from_kit,
+            export_vault_backup,
+            import_vault_backup,
             configure_api,
             tg_start_qr,
             tg_request_code,

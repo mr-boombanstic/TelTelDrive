@@ -129,6 +129,17 @@ impl MasterKey {
         let digest = hasher.finalize();
         hex::encode(&digest[..8])
     }
+
+    /// Derives a deterministic, non-secret `vault_id` from the master key.
+    /// Because SHA-256 is one-way, this reveals zero bits of `MasterKey` while
+    /// allowing a `TTD1-...` Recovery Kit alone to locate and decrypt the
+    /// pinned Telegram index snapshot on a brand-new device.
+    pub fn derived_vault_id(&self) -> String {
+        let mut hasher = Sha256::new();
+        hasher.update(b"telteldrive:vault-id-v1");
+        hasher.update(self.0);
+        hex::encode(hasher.finalize())
+    }
 }
 
 /// Zeroizing 256-bit per-file key derived via HKDF-SHA256.
@@ -240,7 +251,7 @@ impl VaultHeader {
     /// Creates a brand-new vault master key and wraps it with `password` via Argon2id + XChaCha20-Poly1305.
     pub fn create(password: &str, kdf: VaultKdfParams) -> Result<(MasterKey, Self), CryptoError> {
         let master = MasterKey::generate()?;
-        let vault_id = random_id_hex()?;
+        let vault_id = master.derived_vault_id();
         let header = Self::wrap_existing(&master, &vault_id, password, kdf)?;
         Ok((master, header))
     }

@@ -313,6 +313,61 @@ $("form-init").addEventListener("submit", async (e) => {
   }
 });
 
+$("form-restore-kit").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!$("chk-risks").checked) {
+    notify("Please check the risk acknowledgment box above first.", true);
+    return;
+  }
+  try {
+    const fp = await invoke("restore_vault_from_kit", {
+      recoveryKit: $("restore-kit-input").value,
+      newPassword: $("restore-kit-pw").value,
+      acknowledgedRisks: true,
+    });
+    $("restore-kit-input").value = "";
+    $("restore-kit-pw").value = "";
+    notify(`Vault ${fp} restored! Now connect Telegram to pull your files.`);
+    await refreshStatus();
+  } catch (err) {
+    notify(err, true);
+  }
+});
+
+$("input-import-backup").addEventListener("change", async (e) => {
+  const file = e.target.files?.[0];
+  e.target.value = "";
+  if (!file) return;
+  try {
+    const buf = await file.arrayBuffer();
+    const b64 = arrayBufferToBase64(buf);
+    const fp = await invoke("import_vault_backup", { contentBase64: b64 });
+    notify(`Backup imported (fingerprint ${fp}). Unlock with your Vault Password.`);
+    await refreshStatus();
+  } catch (err) {
+    notify(err, true);
+  }
+});
+
+$("btn-export-backup").addEventListener("click", async () => {
+  try {
+    const res = await invoke("export_vault_backup");
+    const bin = atob(res.content_base64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const blob = new Blob([bytes], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = res.filename;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    notify(`Saved encrypted backup ${res.filename}`);
+  } catch (err) {
+    notify(err, true);
+  }
+});
+
 $("btn-copy-kit").addEventListener("click", async () => {
   try {
     await navigator.clipboard.writeText($("recovery-kit-output").textContent);

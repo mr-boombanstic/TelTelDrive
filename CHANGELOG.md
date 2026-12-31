@@ -27,4 +27,9 @@ Initial clean-slate rewrite in **Rust + grammers + fuser/winfsp + Tauri v2**.
   - Windows `winfsp 0.13` adapter (`#[cfg(windows)]`).
 - Implemented `telteldrive-cli` (`telteldrive`) with hidden prompts and dry-run-by-default `trash purge`.
 - Implemented `src-tauri` + `ui/` Tauri v2 Desktop & Android app with strict CSP (`connect-src 'none'`), zero external CDNs, XSS-safe DOM rendering, and mandatory risk acknowledgment gate.
+- Added **Cloud Vault Recovery, Auto-Sync & Encrypted Backup (`.ttdbak`)**:
+  - Deterministic `vault_id` derived from `MasterKey` (`SHA-256`) so a `TTD1-...` Recovery Kit alone can locate and decrypt the pinned `vault-state.ttd` index snapshot in Telegram.
+  - Automatic `pull_remote_index` on fresh installs / empty local indexes when connecting to Telegram.
+  - Automatic encrypted index sync to Telegram after uploads, folder creation, renames, soft-deletes, Trash restores, and Trash purges.
+  - Portable encrypted `.ttdbak` backup export/import (`vault.json` + encrypted `index.ttd`) in both the Tauri UI (Desktop & Android) and `telteldrive` CLI (`restore-from-kit`, `backup export`, `backup import`).
 - Added comprehensive security docs: `README.md`, `SECURITY.md`, `THREAT-MODEL.md`, `RISK-AND-PRECAUTIONS.md`, `ARCHITECTURE.md`, `BUILDING.md`, `CONTRIBUTING.md`.
