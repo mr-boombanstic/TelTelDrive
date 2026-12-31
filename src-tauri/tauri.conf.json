@@ -1,0 +1,43 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "TelTelDrive",
+  "version": "0.1.0",
+  "identifier": "io.github.mrboombanstic.telteldrive",
+  "build": {
+    "frontendDist": "../ui"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "title": "TelTelDrive — Encrypted Telegram Drive",
+        "width": 1080,
+        "height": 740,
+        "minWidth": 360,
+        "minHeight": 560,
+        "resizable": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      "dangerousDisableAssetCspModification": false
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico"
+    ],
+    "shortDescription": "Encrypted Telegram-backed virtual drive (Rust + Tauri v2)",
+    "longDescription": "TelTelDrive encrypts every file client-side with XChaCha20-Poly1305 chunked AEAD before storing opaque documents in a single private Telegram channel.",
+    "linux": {
+      "deb": {
+        "depends": ["fuse3 | fuse", "libwebkit2gtk-4.1-0", "libgtk-3-0"]
+      }
+    }
+  }
+}

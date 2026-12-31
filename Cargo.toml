@@ -1,0 +1,69 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/telteldrive-core",
+    "crates/telteldrive-tg",
+    "crates/telteldrive-fs",
+    "crates/telteldrive-cli",
+    "src-tauri",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+# Internal crates
+telteldrive-core = { path = "crates/telteldrive-core" }
+telteldrive-tg = { path = "crates/telteldrive-tg" }
+telteldrive-fs = { path = "crates/telteldrive-fs" }
+
+# Async & concurrency
+tokio = { version = "1.55", features = ["rt-multi-thread", "macros", "sync", "time", "io-util", "fs", "signal"] }
+
+# Cryptography (pure Rust, audited RustCrypto crates)
+chacha20poly1305 = { version = "0.11", features = ["zeroize"] }
+argon2 = { version = "0.6", features = ["zeroize"] }
+hkdf = "0.13"
+sha2 = "0.11"
+getrandom = "0.4"
+zeroize = { version = "1.9", features = ["derive"] }
+
+# Serialization & utilities
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+anyhow = "1.0"
+base64 = "0.23"
+hex = "0.4"
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1.30", features = ["v4", "serde"] }
+dirs = "7.0"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+qrcode = { version = "0.15", default-features = false }
+clap = { version = "4.6", features = ["derive"] }
+rpassword = "8.0"
+
+# Telegram MTProto (pure Rust — no unencrypted SQLite session files!)
+grammers-client = { version = "0.12", default-features = false }
+grammers-mtsender = { version = "0.12" }
+grammers-session = { version = "0.12", default-features = false, features = ["serde"] }
+grammers-tl-types = { version = "0.12" }
+
+# Virtual Filesystem backends (platform-scoped)
+fuser = "0.23"
+winfsp = "0.13.3"
+
+# Tauri v2
+tauri = "2.13"
+tauri-build = "2.8"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"
+overflow-checks = true

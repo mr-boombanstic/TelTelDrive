@@ -1,0 +1,24 @@
+[package]
+name = "telteldrive-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Hardened CLI for TelTelDrive encrypted Telegram-backed storage"
+
+[[bin]]
+name = "telteldrive"
+path = "src/main.rs"
+
+[dependencies]
+telteldrive-core.workspace = true
+telteldrive-tg.workspace = true
+telteldrive-fs.workspace = true
+tokio.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+rpassword.workspace = true
+qrcode.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+zeroize.workspace = true
+chrono.workspace = true

@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>TelTelDrive — Encrypted Telegram Drive</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <!-- Top App Bar -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">TTD</div>
+      <div>
+        <h1>TelTelDrive</h1>
+        <p class="subtitle">XChaCha20-Poly1305 • Telegram MTProto • Zero Telemetry</p>
+      </div>
+    </div>
+    <div class="status-pills">
+      <span id="pill-vault" class="pill pill-muted">Vault: Locked</span>
+      <span id="pill-tg" class="pill pill-muted">Telegram: Disconnected</span>
+      <button id="btn-lock" class="btn btn-ghost hidden" type="button">Lock Vault</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Persistent Safety Banner -->
+    <section class="warning-banner" role="alert">
+      <strong>Safety Notice:</strong> Telegram is not a backup service. Use a
+      <strong>dedicated secondary account</strong>, keep an offline copy of your
+      <strong>Recovery Kit</strong>, and always maintain a second backup (3-2-1 rule)
+      for irreplaceable files.
+    </section>
+
+    <!-- View 1: Vault Setup (First Run) -->
+    <section id="view-init" class="card hidden">
+      <h2>Create Your Encrypted Vault</h2>
+      <p class="muted">
+        Every file, filename, index, and Telegram session is encrypted on this device
+        using <strong>Argon2id + XChaCha20-Poly1305</strong> before leaving your machine.
+      </p>
+
+      <div class="risk-box">
+        <h3>Read Carefully Before Continuing</h3>
+        <ul>
+          <li><strong>Account ban risk:</strong> Heavy automated uploads may trigger <code>FLOOD_WAIT</code> or permanent Telegram suspension, wiping all stored data.</li>
+          <li><strong>Full-session scope:</strong> Logging in grants TelTelDrive a full MTProto user session, not a restricted drive token.</li>
+          <li><strong>Password irreversibility:</strong> Losing BOTH your vault password and your Recovery Kit makes your files permanently unreadable.</li>
+          <li><strong>No embedded API key:</strong> You must register your own <code>api_id</code> and <code>api_hash</code> at <code>my.telegram.org</code>.</li>
+        </ul>
+        <label class="checkbox-row">
+          <input id="chk-risks" type="checkbox" />
+          <span>I understand these risks and will use a secondary Telegram account plus separate backups.</span>
+        </label>
+      </div>
+
+      <form id="form-init" class="form-stack">
+        <label>
+          <span>Vault Password (minimum 10 characters)</span>
+          <input id="init-pw1" type="password" autocomplete="new-password" minlength="10" required />
+        </label>
+        <label>
+          <span>Confirm Vault Password</span>
+          <input id="init-pw2" type="password" autocomplete="new-password" minlength="10" required />
+        </label>
+        <button class="btn btn-primary" type="submit">Create Encrypted Vault</button>
+      </form>
+    </section>
+
+    <!-- View 1b: One-Time Recovery Kit Display -->
+    <section id="view-recovery-display" class="card hidden">
+      <h2>Save Your Recovery Kit Offline</h2>
+      <p class="danger-text">
+        This key is shown <strong>only once</strong>. Anyone with it can decrypt your files.
+        Print or write it down and store it separately from this device.
+      </p>
+      <div class="recovery-code" id="recovery-kit-output"></div>
+      <p class="muted">Vault fingerprint: <code id="recovery-fingerprint"></code></p>
+      <div class="row-gap">
+        <button id="btn-copy-kit" class="btn btn-secondary" type="button">Copy to Clipboard</button>
+        <button id="btn-kit-saved" class="btn btn-primary" type="button">I Have Saved It Safely</button>
+      </div>
+    </section>
+
+    <!-- View 2: Unlock Vault -->
+    <section id="view-unlock" class="card hidden">
+      <h2>Unlock Vault</h2>
+      <p class="muted">Fingerprint: <code id="unlock-fingerprint">—</code></p>
+      <form id="form-unlock" class="form-stack">
+        <label>
+          <span>Vault Password</span>
+          <input id="unlock-pw" type="password" autocomplete="current-password" required />
+        </label>
+        <button class="btn btn-primary" type="submit">Unlock</button>
+      </form>
+
+      <details class="details-box">
+        <summary>Forgot password? Recover with Recovery Kit</summary>
+        <form id="form-recover" class="form-stack">
+          <label>
+            <span>Recovery Kit (TTD1-...)</span>
+            <input id="recover-kit" type="text" placeholder="TTD1-XXXX-XXXX-..." required />
+          </label>
+          <label>
+            <span>New Vault Password (min 10 chars)</span>
+            <input id="recover-new-pw" type="password" minlength="10" required />
+          </label>
+          <button class="btn btn-secondary" type="submit">Reset Password</button>
+        </form>
+      </details>
+    </section>
+
+    <!-- View 3: Main App Workspace -->
+    <section id="view-main" class="hidden">
+      <nav class="tabs" role="tablist">
+        <button class="tab active" data-tab="files" type="button">Files</button>
+        <button class="tab" data-tab="telegram" type="button">Telegram</button>
+        <button class="tab" data-tab="trash" type="button">Trash (<span id="trash-count">0</span>)</button>
+        <button class="tab" data-tab="safety" type="button">Safety &amp; Mount</button>
+      </nav>
+
+      <!-- Files Tab -->
+      <div id="tab-files" class="card tab-panel">
+        <div class="toolbar">
+          <div class="breadcrumb">
+            <button id="btn-up" class="btn btn-ghost btn-sm" type="button">Up</button>
+            <code id="current-path">/</code>
+          </div>
+          <div class="toolbar-actions">
+            <button id="btn-mkdir" class="btn btn-secondary btn-sm" type="button">New Folder</button>
+            <label class="btn btn-primary btn-sm file-btn">
+              Upload Encrypted
+              <input id="input-upload" type="file" hidden />
+            </label>
+            <button id="btn-sync" class="btn btn-ghost btn-sm" type="button">Sync</button>
+            <button id="btn-fsck" class="btn btn-ghost btn-sm" type="button">Audit</button>
+          </div>
+        </div>
+        <div id="files-list" class="list-view"></div>
+        <div id="fsck-output" class="info-box hidden"></div>
+      </div>
+
+      <!-- Telegram Connection Tab -->
+      <div id="tab-telegram" class="card tab-panel hidden">
+        <h2>Telegram Connection</h2>
+        <p class="muted">
+          No API keys are shipped in TelTelDrive. Register your own at
+          <strong>my.telegram.org</strong> → <em>API development tools</em>.
+          Credentials are encrypted inside <code>vault.json</code>.
+        </p>
+
+        <form id="form-api" class="form-stack">
+          <div class="grid-2">
+            <label>
+              <span>API ID</span>
+              <input id="api-id" type="text" inputmode="numeric" placeholder="12345678" required />
+            </label>
+            <label>
+              <span>API Hash (32 hex chars)</span>
+              <input id="api-hash" type="password" placeholder="a1b2c3..." required />
+            </label>
+          </div>
+          <button class="btn btn-secondary" type="submit">Save Encrypted API Credentials</button>
+        </form>
+
+        <hr class="divider" />
+
+        <div class="grid-2">
+          <div class="subcard">
+            <h3>QR Code Login (Recommended)</h3>
+            <p class="muted">Scan in Telegram → Settings → Devices → Link Desktop Device.</p>
+            <button id="btn-qr" class="btn btn-primary" type="button">Generate / Poll QR Code</button>
+            <div id="qr-container" class="qr-box hidden"></div>
+          </div>
+
+          <div class="subcard">
+            <h3>Phone + Code Login</h3>
+            <form id="form-phone" class="form-stack">
+              <label>
+                <span>Phone (+countrycode)</span>
+                <input id="tg-phone" type="tel" placeholder="+15551234567" required />
+              </label>
+              <button class="btn btn-secondary" type="submit">Send Code</button>
+            </form>
+            <form id="form-code" class="form-stack hidden">
+              <label>
+                <span>Telegram Login Code</span>
+                <input id="tg-code" type="text" inputmode="numeric" required />
+              </label>
+              <button class="btn btn-primary" type="submit">Verify Code</button>
+            </form>
+          </div>
+        </div>
+
+        <form id="form-2fa" class="form-stack hidden subcard">
+          <h3>Two-Step Verification Password Required</h3>
+          <label>
+            <span>Telegram 2FA Cloud Password</span>
+            <input id="tg-2fa" type="password" autocomplete="current-password" required />
+          </label>
+          <button class="btn btn-primary" type="submit">Submit 2FA Password</button>
+        </form>
+
+        <div class="row-gap top-gap">
+          <button id="btn-tg-signout" class="btn btn-danger hidden" type="button">Sign Out of Telegram</button>
+        </div>
+      </div>
+
+      <!-- Trash Tab -->
+      <div id="tab-trash" class="card tab-panel hidden">
+        <h2>Recoverable Trash Bin</h2>
+        <p class="muted">
+          Deleting files moves them here first. Nothing is deleted from Telegram unless you
+          explicitly click <strong>Purge Permanently</strong> and confirm twice.
+        </p>
+        <div id="trash-list" class="list-view"></div>
+      </div>
+
+      <!-- Safety & Mount Tab -->
+      <div id="tab-safety" class="card tab-panel hidden">
+        <h2>Safety Controls &amp; Virtual Drive</h2>
+
+        <form id="form-settings" class="form-stack">
+          <label>
+            <span>Rate-Limit Safety Profile</span>
+            <select id="setting-profile">
+              <option value="safe">Safe (Recommended) — max 2 parallel, 350ms gap, warns at 5 GiB/day</option>
+              <option value="balanced">Balanced — max 3 parallel, 150ms gap, warns at 15 GiB/day</option>
+              <option value="fast">Fast (Higher Ban Risk) — max 4 parallel, 50ms gap</option>
+            </select>
+          </label>
+          <label class="checkbox-row">
+            <input id="setting-ro" type="checkbox" />
+            <span>Read-Only Safe Mode (blocks uploads, edits, renames, and deletes)</span>
+          </label>
+          <button class="btn btn-primary" type="submit">Save Safety Settings</button>
+        </form>
+
+        <hr class="divider" />
+
+        <div class="subcard">
+          <h3>Session Transfer Stats</h3>
+          <div class="stats-grid">
+            <div><span class="stat-label">Live Files</span><strong id="stat-files">0</strong></div>
+            <div><span class="stat-label">Vault Size</span><strong id="stat-size">0 B</strong></div>
+            <div><span class="stat-label">Uploaded</span><strong id="stat-up">0 B</strong></div>
+            <div><span class="stat-label">Downloaded</span><strong id="stat-down">0 B</strong></div>
+            <div><span class="stat-label">FLOOD_WAITs</span><strong id="stat-flood">0</strong></div>
+            <div><span class="stat-label">Platform</span><strong id="stat-platform">—</strong></div>
+          </div>
+        </div>
+
+        <hr class="divider" />
+
+        <div id="mount-panel" class="subcard">
+          <h3>Desktop Virtual Drive Mount (FUSE / WinFsp)</h3>
+          <p id="mount-hint" class="muted"></p>
+          <div id="mount-controls" class="row-gap">
+            <input id="mount-path" type="text" placeholder="/home/user/TelTelDrive or T:" />
+            <button id="btn-mount" class="btn btn-primary" type="button">Mount Drive</button>
+            <button id="btn-unmount" class="btn btn-danger hidden" type="button">Unmount</button>
+          </div>
+          <p id="mounted-status" class="muted"></p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <span>TelTelDrive • Open Source (MIT) • Pure Rust + Tauri v2</span>
+    <span>No telemetry • No embedded API keys • Encrypted by default</span>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>

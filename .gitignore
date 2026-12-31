@@ -1,0 +1,44 @@
+# Rust / Cargo
+/target/
+**/*.rs.bk
+*.pdb
+
+# Tauri & Android generated build outputs
+/src-tauri/gen/android/app/build/
+/src-tauri/gen/android/.gradle/
+/src-tauri/gen/android/local.properties
+/src-tauri/gen/android/keystore.properties
+/src-tauri/gen/android/**/*.jks
+/src-tauri/gen/android/**/*.keystore
+/src-tauri/target/
+/dist/
+/releases/
+
+# Secrets, sessions, vaults, keys — NEVER commit these
+*.session
+*.session-wal
+*.session-shm
+vault.json
+vault.json.bak
+vault.json.tmp
+index.ttd
+index.json
+*.key
+*.pem
+*.jks
+*.keystore
+.env
+.env.*
+api_credentials*
+recovery-kit*
+chave-api.dat
+chave-local.bin
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.vscode/
+.idea/
+*.log
