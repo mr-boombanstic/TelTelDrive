@@ -40,8 +40,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android
-      - name: Install NDK r27c
-        run: yes | sdkmanager "ndk;27.2.12479018"
+      - name: Install Android SDK 37 and NDK r27c
+        run: yes | sdkmanager "platforms;android-37.0" "ndk;27.2.12479018"
       - run: cargo install tauri-cli --version "^2.13" --locked
       - env:
           NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/27.2.12479018
