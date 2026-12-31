@@ -32,7 +32,19 @@ const STATUS_UNSUCCESSFUL: i32 = -1073741823; // 0xC0000001
 const FSP_CLEANUP_DELETE: u32 = 0x01;
 
 pub struct WinFspMountHandle {
-    _host: FileSystemHost<TelTelWinFspFs>,
+    stop_tx: Option<tokio::sync::oneshot::Sender<()>>,
+    join: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for WinFspMountHandle {
+    fn drop(&mut self) {
+        if let Some(tx) = self.stop_tx.take() {
+            let _ = tx.send(());
+        }
+        if let Some(j) = self.join.take() {
+            let _ = j.join();
+        }
+    }
 }
 
 pub struct TelTelWinFspFs {
@@ -298,30 +310,73 @@ pub fn mount_winfsp<B: StorageBackend>(
     runtime: Handle,
     cfg: &MountConfig,
 ) -> Result<WinFspMountHandle, MountError> {
-    winfsp::winfsp_init()
-        .map_err(|e| MountError::MountFailed(format!("WinFsp init failed: {e:?}")))?;
-    let mut params = VolumeParams::new();
-    params
-        .sector_size(4096)
-        .sectors_per_allocation_unit(1)
-        .file_info_timeout(1000)
-        .case_sensitive_search(false)
-        .case_preserved_names(true)
-        .unicode_on_disk(true)
-        .read_only_volume(cfg.read_only)
-        .filesystem_name("TelTelDrive");
+    let mountpoint = cfg.mountpoint.clone();
+    let label = cfg.volume_label.clone();
+    let read_only = cfg.read_only;
 
-    let fs = TelTelWinFspFs {
-        label: cfg.volume_label.clone(),
-        read_only: cfg.read_only,
-        _runtime: runtime.clone(),
-        ops: Box::new(EngineOps { engine, runtime }),
-    };
-    let mut host: FileSystemHost<TelTelWinFspFs> = FileSystemHost::new(params, fs)
-        .map_err(|e| MountError::MountFailed(format!("WinFsp host error: {e:?}")))?;
-    host.mount(&cfg.mountpoint)
-        .map_err(|e| MountError::MountFailed(format!("WinFsp mount error: {e:?}")))?;
-    host.start()
-        .map_err(|e| MountError::MountFailed(format!("WinFsp start error: {e:?}")))?;
-    Ok(WinFspMountHandle { _host: host })
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), MountError>>();
+    let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
+
+    let join = std::thread::Builder::new()
+        .name("telteldrive-winfsp".to_string())
+        .spawn(move || {
+            let init_res = (|| -> Result<FileSystemHost<TelTelWinFspFs>, MountError> {
+                winfsp::winfsp_init()
+                    .map_err(|e| MountError::MountFailed(format!("WinFsp init failed: {e:?}")))?;
+                let mut params = VolumeParams::new();
+                params
+                    .sector_size(4096)
+                    .sectors_per_allocation_unit(1)
+                    .file_info_timeout(1000)
+                    .case_sensitive_search(false)
+                    .case_preserved_names(true)
+                    .unicode_on_disk(true)
+                    .read_only_volume(read_only)
+                    .filesystem_name("TelTelDrive");
+
+                let fs = TelTelWinFspFs {
+                    label,
+                    read_only,
+                    _runtime: runtime.clone(),
+                    ops: Box::new(EngineOps { engine, runtime }),
+                };
+                let mut host: FileSystemHost<TelTelWinFspFs> = FileSystemHost::new(params, fs)
+                    .map_err(|e| MountError::MountFailed(format!("WinFsp host error: {e:?}")))?;
+                host.mount(&mountpoint)
+                    .map_err(|e| MountError::MountFailed(format!("WinFsp mount error: {e:?}")))?;
+                host.start()
+                    .map_err(|e| MountError::MountFailed(format!("WinFsp start error: {e:?}")))?;
+                Ok(host)
+            })();
+
+            match init_res {
+                Ok(mut host) => {
+                    let _ = ready_tx.send(Ok(()));
+                    let _ = stop_rx.blocking_recv();
+                    host.stop();
+                    host.unmount();
+                }
+                Err(e) => {
+                    let _ = ready_tx.send(Err(e));
+                }
+            }
+        })
+        .map_err(|e| MountError::MountFailed(format!("Failed to spawn WinFsp thread: {e}")))?;
+
+    match ready_rx.recv() {
+        Ok(Ok(())) => Ok(WinFspMountHandle {
+            stop_tx: Some(stop_tx),
+            join: Some(join),
+        }),
+        Ok(Err(e)) => {
+            let _ = join.join();
+            Err(e)
+        }
+        Err(_) => {
+            let _ = join.join();
+            Err(MountError::MountFailed(
+                "WinFsp thread exited unexpectedly".into(),
+            ))
+        }
+    }
 }
