@@ -17,6 +17,7 @@ fuser.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 winfsp.workspace = true
+winfsp-sys.workspace = true
 
 [target.'cfg(windows)'.build-dependencies]
 winfsp = { workspace = true, features = ["build"] }

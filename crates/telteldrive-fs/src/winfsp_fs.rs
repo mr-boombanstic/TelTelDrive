@@ -40,7 +40,7 @@ pub struct TelTelWinFspFs {
     // keep the interface clean and honest with explicit read/open/write hooks.
     label: String,
     read_only: bool,
-    runtime: Handle,
+    _runtime: Handle,
     ops: Box<dyn WinFspOps>,
 }
 
@@ -314,10 +314,10 @@ pub fn mount_winfsp<B: StorageBackend>(
     let fs = TelTelWinFspFs {
         label: cfg.volume_label.clone(),
         read_only: cfg.read_only,
-        runtime: runtime.clone(),
+        _runtime: runtime.clone(),
         ops: Box::new(EngineOps { engine, runtime }),
     };
-    let mut host = FileSystemHost::new(params, fs)
+    let mut host: FileSystemHost<TelTelWinFspFs> = FileSystemHost::new(params, fs)
         .map_err(|e| MountError::MountFailed(format!("WinFsp host error: {e:?}")))?;
     host.mount(&cfg.mountpoint)
         .map_err(|e| MountError::MountFailed(format!("WinFsp mount error: {e:?}")))?;

@@ -55,6 +55,7 @@ grammers-tl-types = { version = "0.12" }
 # Virtual Filesystem backends (platform-scoped)
 fuser = "0.23"
 winfsp = "0.13.3"
+winfsp-sys = "0.12.2"
 
 # Tauri v2
 tauri = "2.13"
