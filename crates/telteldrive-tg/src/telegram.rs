@@ -471,6 +471,20 @@ fn parse_file_migrate_dc(msg: &str) -> Option<i32> {
     digits.parse::<i32>().ok().filter(|&id| id > 0)
 }
 
+/// Computes a valid `upload.getFile` `limit` for `cur_offset` (which must be a multiple of 4096).
+/// Telegram rejects `upload.getFile` with `LIMIT_INVALID` if:
+/// - `limit` does not divide `1 MiB` (`1_048_576`), OR
+/// - `cur_offset` + `limit` crosses a `1 MiB` boundary.
+fn compute_get_file_limit(cur_offset: i64) -> i32 {
+    const ONE_MIB: i64 = 1024 * 1024;
+    let rem_in_mib = ONE_MIB - (cur_offset.rem_euclid(ONE_MIB));
+    let mut limit = DOWNLOAD_STEP;
+    while limit > DOWNLOAD_ALIGN as i32 && (limit as i64) > rem_in_mib {
+        limit /= 2;
+    }
+    limit.max(DOWNLOAD_ALIGN as i32)
+}
+
 impl StorageBackend for TelegramBackend {
     fn upload_blob<'a>(
         &'a self,
@@ -560,12 +574,13 @@ impl StorageBackend for TelegramBackend {
                     let mut buf = Vec::with_capacity(need_total);
                     let mut cur_offset = aligned_start as i64;
                     while buf.len() < need_total {
+                        let step_limit = compute_get_file_limit(cur_offset);
                         let req = tl::functions::upload::GetFile {
                             precise: true,
                             cdn_supported: false,
                             location: location.clone(),
                             offset: cur_offset,
-                            limit: DOWNLOAD_STEP,
+                            limit: step_limit,
                         };
                         let res = match self.client.invoke_in_dc(dc_id, &req).await {
                             Ok(r) => r,
@@ -596,7 +611,7 @@ impl StorageBackend for TelegramBackend {
                         cur_offset = cur_offset.saturating_add(bytes.len() as i64);
                         let chunk_len = bytes.len();
                         buf.extend_from_slice(&bytes);
-                        if chunk_len < DOWNLOAD_STEP as usize {
+                        if chunk_len < step_limit as usize {
                             break;
                         }
                     }
@@ -730,7 +745,7 @@ impl StorageBackend for TelegramBackend {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_file_migrate_dc;
+    use super::{compute_get_file_limit, parse_file_migrate_dc};
 
     #[test]
     fn parses_file_migrate_dc_id() {
@@ -740,5 +755,18 @@ mod tests {
         );
         assert_eq!(parse_file_migrate_dc("file_migrate_2 (retry)"), Some(2));
         assert_eq!(parse_file_migrate_dc("FLOOD_WAIT_10"), None);
+    }
+
+    #[test]
+    fn get_file_limit_never_crosses_one_mib_boundary() {
+        const ONE_MIB: i64 = 1024 * 1024;
+        for off in [
+            0_i64, 4096, 262_144, 524_288, 786_432, 1_044_480, 1_048_576, 1_835_008,
+        ] {
+            let lim = compute_get_file_limit(off) as i64;
+            assert!((4096..=524_288).contains(&lim));
+            assert_eq!(ONE_MIB % lim, 0);
+            assert_eq!(off / ONE_MIB, (off + lim - 1) / ONE_MIB);
+        }
     }
 }

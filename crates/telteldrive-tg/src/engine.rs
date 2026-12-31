@@ -325,7 +325,8 @@ impl<B: StorageBackend> DriveEngine<B> {
         Ok(out)
     }
 
-    /// Downloads an entire file and verifies its full plaintext SHA-256 hash against the index!
+    /// Downloads an entire file by streaming each `FilePart` once, decrypting every chunk
+    /// with AEAD authentication, and verifying its full plaintext SHA-256 hash against the index.
     pub async fn download_file_verified(
         &self,
         virtual_path: &str,
@@ -346,14 +347,60 @@ impl<B: StorageBackend> DriveEngine<B> {
                 }
             }
         };
-        let bytes = self
-            .read_entry_range(
-                &entry,
-                0,
-                usize::try_from(entry.size)
-                    .map_err(|_| StorageError::Integrity("file exceeds memory size".into()))?,
-            )
-            .await?;
+
+        let expected_size = usize::try_from(entry.size)
+            .map_err(|_| StorageError::Integrity("file exceeds memory size".into()))?;
+        let file_key = derive_file_key(&self.master, &entry.id, &entry.salt)?;
+        let cs = CHUNK_PLAIN_SIZE as u64;
+        let overhead = CHUNK_WIRE_SIZE - CHUNK_PLAIN_SIZE;
+
+        let mut bytes = Vec::with_capacity(expected_size);
+        for part in &entry.parts {
+            let wire = self.backend.download_all(part.msg_id).await?;
+            let mut pos = 0usize;
+            for rel in 0..part.chunk_count {
+                let chunk_idx = part.first_chunk + rel;
+                let is_last = chunk_idx + 1 == entry.chunk_count;
+                let expected_plain_len = if is_last {
+                    let rem = entry.size % cs;
+                    if rem == 0 {
+                        CHUNK_PLAIN_SIZE
+                    } else {
+                        rem as usize
+                    }
+                } else {
+                    CHUNK_PLAIN_SIZE
+                };
+                let expected_wire_len = expected_plain_len + overhead;
+                let end = pos
+                    .checked_add(expected_wire_len)
+                    .ok_or_else(|| StorageError::Integrity("chunk wire length overflow".into()))?;
+                if end > wire.len() {
+                    return Err(StorageError::Integrity(format!(
+                        "truncated part {} at chunk {chunk_idx}: expected {end} bytes, got {}",
+                        part.msg_id,
+                        wire.len()
+                    )));
+                }
+                let pt = decrypt_chunk(&file_key, &entry.id, chunk_idx, is_last, &wire[pos..end])?;
+                bytes.extend_from_slice(&pt);
+                pos = end;
+            }
+            if pos != wire.len() {
+                return Err(StorageError::Integrity(format!(
+                    "unexpected trailing bytes in part {} (parsed {pos}, total {})",
+                    part.msg_id,
+                    wire.len()
+                )));
+            }
+        }
+
+        if bytes.len() != expected_size {
+            return Err(StorageError::Integrity(format!(
+                "size mismatch for '{virtual_path}' (expected {expected_size}, got {})",
+                bytes.len()
+            )));
+        }
 
         let mut h = Sha256::new();
         h.update(&bytes);
